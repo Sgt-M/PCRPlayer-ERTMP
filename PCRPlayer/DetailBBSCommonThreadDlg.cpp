@@ -65,7 +65,9 @@ BOOL CDetailBBSCommonThreadDlg::OnInitDialog()
 		group->AddSubItem(check);
 
 		check = prop_.check(L"スレッド更新時にレス数上限に達したとき", cfg_.move, desc);
-		group->AddSubItem(check);
+
+		check = prop_.check(L"上限到達済みのスレに接続した場合も自動的に次スレへ移動", cfg_.movestop, L"アプリ再起動後など、すでに上限へ到達したスレを開いた時も次スレを検索します");
+		group->AddSubItem(check);		group->AddSubItem(check);
 	}
 
 	group = prop_.group(L"スレッド移動する読み込み動作");
@@ -134,6 +136,7 @@ void CDetailBBSCommonThreadDlg::OnSetProp()
 	cfg_.thread = tmp.thread;
 	cfg_.board = tmp.board;
 	cfg_.move = tmp.move;
+	cfg_.movestop = tmp.movestop;
 	cfg_.movable = tmp.movable;
 	cfg_.newly = tmp.newly;
 	cfg_.latest = tmp.latest;

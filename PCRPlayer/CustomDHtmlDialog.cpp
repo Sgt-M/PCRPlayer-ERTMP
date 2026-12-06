@@ -43,6 +43,7 @@ CCustomDHtmlDialog::CCustomDHtmlDialog()
 	, scale_(1.0)
 	, smoothTarget_(0)
 	, smoothActive_(false)
+	, storeValid_(false)
 {
 	::memset(&tokNavStart_, 0, sizeof(tokNavStart_));
 	::memset(&tokNavDone_, 0, sizeof(tokNavDone_));
@@ -64,6 +65,7 @@ CCustomDHtmlDialog::CCustomDHtmlDialog(UINT nIDTemplate, CWnd* pParent /*=NULL*/
 	, scale_(1.0)
 	, smoothTarget_(0)
 	, smoothActive_(false)
+	, storeValid_(false)
 {
 	::memset(&tokNavStart_, 0, sizeof(tokNavStart_));
 	::memset(&tokNavDone_, 0, sizeof(tokNavDone_));
@@ -175,13 +177,8 @@ void CCustomDHtmlDialog::OnTimer(UINT_PTR nIDEvent)
 		if (rem == 0) { pcrweb::Log(L"smooth reached top=%ld target=%ld", top, smoothTarget_); KillSmoothScroll(); return; }
 		long step = rem / 6;
 		if (step == 0) { step = (rem > 0) ? 1 : -1; }
-		if (!EvalBoolOk(L"pcr.scrollBy(" + std::to_wstring((long long)step) + L")"))
-		{
-			if (evalRefused_) { return; } //[pcr-fix] transient refusal: retry next tick
-			pcrweb::Log(L"smooth killed by scrollBy eval failure");
-			KillSmoothScroll();
-			return;
-		}
+		//[pcr-fix] fire-and-forget (no pump, no reentry loss)
+		EvalFire(L"pcr.scrollBy(" + std::to_wstring((long long)step) + L")");
 		return;
 	}
 
@@ -922,6 +919,27 @@ BOOL CCustomDHtmlDialog::EvalBoolOk(const std::wstring& js)
 	return r.find(L"ok") != std::wstring::npos;
 }
 
+//[pcr-fix] fire-and-forget script post: scroll writes (scrollBy/scrollTo)
+//do not need a result, but Eval() waits by pumping messages and its
+//reentry guard silently DROPS refused calls - the reveal crawl ran right
+//through that contention (lost scrollBy steps, plus the pump storm).
+//Posting the task removes scroll writes from Eval entirely. webview_ is
+//AddRef'd until the completion handler runs, so a dialog destroyed in
+//between stays safe.
+void CCustomDHtmlDialog::EvalFire(const std::wstring& js)
+{
+	if (!webview_ || !ready_) { return; }
+	ICoreWebView2* wv = webview_;
+	wv->AddRef();
+	std::wstring copy = js;
+	pcrweb::PostWebTask([wv, copy]() {
+		HRESULT hr = wv->ExecuteScript(copy.c_str(),
+			Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+				[wv](HRESULT, LPCWSTR) -> HRESULT { wv->Release(); return S_OK; }).Get());
+		if (FAILED(hr)) { wv->Release(); }
+	});
+}
+
 std::wstring CCustomDHtmlDialog::EvalString(const std::wstring& js, DWORD timeoutMs)
 {
 	std::wstring r;
@@ -972,7 +990,12 @@ BOOL CCustomDHtmlDialog::GetScrollParam(long& scrollTop, long& scrollHeight, lon
 
 BOOL CCustomDHtmlDialog::StoreScroll()
 {
-	return GetScrollParam(custom_.scrollTop, custom_.scrollHeight, custom_.clientHeight);
+	//[pcr-fix] remember success: a rejected read (Eval reentry) leaves the
+	//members holding the PREVIOUS poll's position, which RestoreScroll
+	//used to snap to - the reported 'jumps back to where the last write
+	//check was' on busy threads.
+	storeValid_ = GetScrollParam(custom_.scrollTop, custom_.scrollHeight, custom_.clientHeight);
+	return storeValid_;
 }
 
 BOOL CCustomDHtmlDialog::RestoreScroll(BOOL smooth)
@@ -980,6 +1003,20 @@ BOOL CCustomDHtmlDialog::RestoreScroll(BOOL smooth)
 	long top = 0, sh = 0, ch = 0;
 	if (!GetScrollParam(top, sh, ch)) { return FALSE; }
 	custom_.scroll = true;
+	//[pcr-fix] while a reveal is running it OWNS the scroll: retarget it at
+	//the (grown) live bottom instead of killing it and snapping to a saved
+	//position. A batch arriving mid-catch-up must not rewind the view.
+	if (smoothActive_)
+	{
+		smoothTarget_ = sh - ch;
+		return TRUE;
+	}
+	if (!storeValid_)
+	{
+		//[pcr-fix] stale store: hold the live position rather than snapping
+		//back to the previous poll's spot.
+		return TRUE;
+	}
 	//[pcr-web] "was at bottom" -> stepped reveal to the (possibly grown) bottom
 	//like IE's animated window.scroll; otherwise snap back to the saved
 	//position (a document swap must not animate). Resize restores pass
@@ -987,17 +1024,20 @@ BOOL CCustomDHtmlDialog::RestoreScroll(BOOL smooth)
 	if (custom_.scrollHeight - custom_.clientHeight - custom_.scrollTop <= 0)
 	{
 		if (smooth) { return SmoothScrollTo(-1); } // -1 = live bottom
-		return EvalBoolOk(L"pcr.scrollTo(" + std::to_wstring((long long)sh) + L", 0)");
+		EvalFire(L"pcr.scrollTo(" + std::to_wstring((long long)sh) + L", 0)");
+		return TRUE;
 	}
 	KillSmoothScroll();
-	return EvalBoolOk(L"pcr.scrollTo(" + std::to_wstring((long long)custom_.scrollTop) + L", 0)");
+	EvalFire(L"pcr.scrollTo(" + std::to_wstring((long long)custom_.scrollTop) + L", 0)");
+	return TRUE;
 }
 
 BOOL CCustomDHtmlDialog::ScrollToTop()
 {
 	custom_.scroll = true;
 	if (SmoothScrollTo(0)) { return TRUE; }
-	return EvalBoolOk(L"pcr.scrollTo(0, 0)");
+	EvalFire(L"pcr.scrollTo(0, 0)");
+	return TRUE;
 }
 
 BOOL CCustomDHtmlDialog::ScrollToBottom()
@@ -1006,7 +1046,8 @@ BOOL CCustomDHtmlDialog::ScrollToBottom()
 	if (!GetScrollParam(top, sh, ch)) { return FALSE; }
 	custom_.scroll = true;
 	if (SmoothScrollTo(-1)) { return TRUE; }
-	return EvalBoolOk(L"pcr.scrollTo(" + std::to_wstring((long long)sh) + L", 0)");
+	EvalFire(L"pcr.scrollTo(" + std::to_wstring((long long)sh) + L", 0)");
+	return TRUE;
 }
 
 //[pcr-web] stepped reveal: 10ms Win32 timer, ease-out step (rem/6, min 1px),
@@ -1040,10 +1081,19 @@ BOOL CCustomDHtmlDialog::ScrollToBottomBy(long y)
 {
 	long top = 0, sh = 0, ch = 0;
 	if (!GetScrollParam(top, sh, ch)) { return FALSE; }
-	if (sh - ch - top > 0)
+	long rem = sh - ch - top;
+	if (rem > 0)
 	{
 		custom_.scroll = true;
-		return EvalBoolOk(L"pcr.scrollBy(" + std::to_wstring((long long)y) + L")");
+		//[pcr-fix] proportional step: the fixed configured delta (1px-era)
+		//could not cross a big batch before the next poll arrived, and the
+		//append cycle then restarted the crawl - perpetual catch-up on busy
+		//threads. rem/6 per tick (never below the configured delta) keeps
+		//small reveals smooth and converges on huge gaps within ~1s.
+		long step = rem / 6;
+		if (step < y) { step = y; }
+		EvalFire(L"pcr.scrollBy(" + std::to_wstring((long long)step) + L")");
+		return TRUE;
 	}
 	return FALSE;
 }

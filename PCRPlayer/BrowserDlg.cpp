@@ -10,6 +10,7 @@
 enum TIMER_ID {
 	TIMER_ID_DAT,
 	TIMER_ID_SCROLL,
+	TIMER_ID_NEXT, //[pcr-next] B案 deferred roll-over continuation retry
 };
 
 
@@ -269,6 +270,16 @@ void CBrowserDlg::OnCallbackDat()
 	bool init = true;
 	bool moved = false;
 	if (!gl_.bbs.getDat(dat, init, moved)) { return; }
+	if (init) { pcrweb::Log(L"[pcr-next] view init size=%d moved=%d complete=%d datsz=%d url=%.40s", (int)dat.size(), (int)moved, (int)this_.complete, (int)this_.dat.size(), this_.url.c_str()); } //[pcr-diag]
+
+	//[pcr-fix] B案: while a roll-over continuation is deferred the document still
+	//shows the PREVIOUS thread, so a normal new-res poll must not draw into it
+	//(that would append the new thread's posts to the old list out of order).
+	if (!this_.pendingUrl.empty() && !init)
+	{
+		pcrweb::Log(L"[pcr-next] callback held (continuation deferred) size=%d", (int)dat.size());
+		return;
+	}
 
 	if (init)
 	{// new load
@@ -281,28 +292,29 @@ void CBrowserDlg::OnCallbackDat()
 		if (moved && this_.complete && !this_.dat.empty() && !this_.url.empty())
 		{
 			std::wstring urlx;
-			if (gl_.bbs.getThreadURL(urlx) && this_.url != urlx && nextThreadSeparator(urlx))
+			if (gl_.bbs.getThreadURL(urlx) && this_.url != urlx)
 			{
-				this_.resHist.push_back(std::make_pair(this_.resBase, (LONG)this_.dat.size()));
-				this_.resBase += (LONG)this_.dat.size();
-				this_.url = urlx;
-				this_.reset = false;
-				this_.pos = 0;
-				this_.first = false;
-				this_.newres = !dat.empty();
-				this_.init = false;
-				RemoveClassName(L"new");
-				this_.dat.swap(dat);
-				if (createRes(gl_.value.detail.board.partial))
+				pcrweb::Log(L"[pcr-next] continuation attempt url=%.60s", urlx.c_str()); //[pcr-diag]
+				if (nextThreadSeparator(urlx))
 				{
-					SetTimer(TIMER_ID_DAT, 0, NULL);
+					continuationCommit(urlx, dat);
+					return;
 				}
-				else
+				//[pcr-fix] B案: the separator write is refused by the Eval reentry guard
+				//while an outer Eval (new-post append, scroll poll) holds the pump.
+				//Falling through to the full reload here REPLACED the document, so the
+				//previous thread vanished (reported: "after the auto move only the new
+				//thread's res 1 is shown"). Hold the new posts and retry on a free slot.
+				if (EvalWasRefused())
 				{
-					autoScroll(this_.newres);
-					ChangeFocus();
+					this_.pendingUrl = urlx;
+					this_.pendingDat.swap(dat);
+					this_.pendingTick = GetTickCount();
+					SetTimer(TIMER_ID_NEXT, 200, NULL);
+					pcrweb::Log(L"[pcr-next] continuation deferred (eval refused) held=%d", (int)this_.pendingDat.size());
+					return;
 				}
-				return;
+				pcrweb::Log(L"[pcr-next] separator failed (not reentry) -> full reload");
 			}
 		}
 
@@ -424,6 +436,36 @@ bool CBrowserDlg::nextThreadSeparator(const std::wstring& url)
 	return AppendDocument(html) ? true : false;
 }
 
+//[pcr-next] B案: commit a roll-over continuation once the separator is on screen
+//(the new thread's posts continue below it in the SAME document).
+//Split out of OnCallbackDat so the deferred (Eval-refused) retry can reuse it.
+void CBrowserDlg::continuationCommit(const std::wstring& url, std::vector<bbs::ResInfo>& dat)
+{
+	this_.pendingUrl.clear();
+	this_.pendingDat.clear();
+	KillTimer(TIMER_ID_NEXT);
+
+	this_.resHist.push_back(std::make_pair(this_.resBase, (LONG)this_.dat.size()));
+	this_.resBase += (LONG)this_.dat.size();
+	this_.url = url;
+	this_.reset = false;
+	this_.pos = 0;
+	this_.first = false;
+	this_.newres = !dat.empty();
+	this_.init = false;
+	RemoveClassName(L"new");
+	this_.dat.swap(dat);
+	if (createRes(gl_.value.detail.board.partial))
+	{
+		SetTimer(TIMER_ID_DAT, 0, NULL);
+	}
+	else
+	{
+		autoScroll(this_.newres);
+		ChangeFocus();
+	}
+}
+
 std::wstring CBrowserDlg::resolveResAnchor(int num, const std::wstring& parentDispId)
 {
 	if (num <= 0) { return std::wstring(); }
@@ -488,6 +530,44 @@ void CBrowserDlg::OnTimer(UINT_PTR nIDEvent)
 				if (gl_.value.detail.scroll.last)
 				{
 					stopScroll();
+				}
+			}
+			break;
+		}
+	case TIMER_ID_NEXT:
+		{
+			//[pcr-next] B案: retry a roll-over continuation whose separator write was
+			//refused by the Eval reentry guard. Bounded (5 s): give up -> full reload.
+			if (this_.pendingUrl.empty()) { KillTimer(TIMER_ID_NEXT); break; }
+			DWORD waited = GetTickCount() - this_.pendingTick;
+			if (waited > 5000)
+			{
+				pcrweb::Log(L"[pcr-next] continuation gave up after %u ms -> full reload", (unsigned)waited);
+				this_.pendingUrl.clear();
+				this_.pendingDat.clear();
+				KillTimer(TIMER_ID_NEXT);
+				OnCallbackDat();
+				break;
+			}
+			if (!IsWebReady() || !this_.complete || this_.dat.empty()) { break; }
+			std::wstring url = this_.pendingUrl;
+			std::vector<bbs::ResInfo> dat;
+			dat.swap(this_.pendingDat);
+			if (nextThreadSeparator(url))
+			{
+				pcrweb::Log(L"[pcr-next] continuation committed after %u ms", (unsigned)waited);
+				continuationCommit(url, dat);
+			}
+			else
+			{
+				this_.pendingDat.swap(dat); //[pcr-fix] keep holding the posts for the next tick
+				if (!EvalWasRefused())
+				{
+					pcrweb::Log(L"[pcr-next] separator failed (not reentry) -> full reload");
+					this_.pendingUrl.clear();
+					this_.pendingDat.clear();
+					KillTimer(TIMER_ID_NEXT);
+					OnCallbackDat();
 				}
 			}
 			break;

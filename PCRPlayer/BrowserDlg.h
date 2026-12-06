@@ -77,9 +77,13 @@ protected:
 		std::vector<bbs::ResInfo> dat;
 		LONG resBase;//[pcr-next] display-number base offset (roll-over continuation)
 		std::vector<std::pair<LONG, LONG> > resHist;//[pcr-next] {base, count} of earlier threads in this document
+		std::wstring pendingUrl;//[pcr-next] B案 roll-over continuation deferred (separator refused by Eval reentry)
+		std::vector<bbs::ResInfo> pendingDat;//[pcr-next] new thread posts held while deferred
+		DWORD pendingTick;//[pcr-next] defer start time (bounded retry)
 	} this_;
 
 	bool nextThreadSeparator(const std::wstring& url); //[pcr-next]
+	void continuationCommit(const std::wstring& url, std::vector<bbs::ResInfo>& dat); //[pcr-next] B案
 	std::wstring resolveResAnchor(int num, const std::wstring& parentDispId) override; //[pcr-next]
 	LONG getResBase() const override { return this_.resBase; }
 

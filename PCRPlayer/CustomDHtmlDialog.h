@@ -108,6 +108,9 @@ public:
 	BOOL EvalWasRefused() const { return evalRefused_ ? TRUE : FALSE; } //[pcr-fix] last Eval failed only due to reentry guard (transient)
 	BOOL GetScrollParam(long& scrollTop, long& scrollHeight, long& clientHeight);
 	BOOL SmoothScrollTo(long y);   // stepped reveal; y<0 = chase live bottom
+	void EvalFire(const std::wstring& js); //[pcr-fix] fire-and-forget script
+	//post (scroll writes): immune to the Eval reentry guard and it does not
+	//pump messages while waiting.
 	void KillSmoothScroll();
 
 	// dom helpers
@@ -127,6 +130,9 @@ public:
 	//[pcr-web] stepped reveal state (PCR_TIMER_SMOOTH)
 	long smoothTarget_;
 	bool smoothActive_;
+	//[pcr-fix] false while the saved position above is stale (a rejected
+	//StoreScroll left it untouched); RestoreScroll must not snap to it.
+	bool storeValid_;
 	BOOL IsTextArea(const CPoint& screen);
 
 	// selection / clipboard

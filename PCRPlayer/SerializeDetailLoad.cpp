@@ -215,6 +215,7 @@ void get(const XmlParser& root, DetailConfig& detail)
 	p.get(L"thread", detail.board.thread);
 	p.get(L"board", detail.board.board);
 	p.get(L"move", detail.board.move);
+	p.get(L"movestop", detail.board.movestop);
 	p.get(L"res", detail.board.res);
 	p.get(L"delay", detail.board.delay);
 	p.get(L"position", detail.board.position);

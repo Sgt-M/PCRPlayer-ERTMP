@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "PcrWeb.h"
 
 
 
@@ -741,7 +742,7 @@ void BBSOperator::datThread(const ReloadControl& ctrl)
 					{
 						if (!block_.get()) { break; }
 
-						if ((ctrl.move || flag) && cfg_.func([](const BoardControl& cfg) { return cfg.move; }) && bbs_.isStop())
+						if ((ctrl.move || flag || cfg_.func([](const BoardControl& cfg) { return cfg.movestop; })) && cfg_.func([](const BoardControl& cfg) { return cfg.move; }) && bbs_.isStop()) //[pcr-fix] movestop: connecting to an already-stopped thread must also search the next thread (flag stays 0 there)
 						{
 							if (++rollover >= wait_ms)
 							{
@@ -849,7 +850,7 @@ void BBSOperator::datThread(const ReloadControl& ctrl)
 		}
 		else
 		{
-			if ((ctrl.move || flag) && cfg_.func([](const BoardControl& cfg) { return cfg.move; }))
+			if ((ctrl.move || flag || cfg_.func([](const BoardControl& cfg) { return cfg.movestop; })) && cfg_.func([](const BoardControl& cfg) { return cfg.move; })) //[pcr-fix] movestop (see above)
 			{// ƒXƒŒƒbƒhˆÚ“®
 				if (subjectThread())
 				{
@@ -1086,6 +1087,7 @@ bool BBSOperator::subjectThread()
 
 void BBSOperator::changeThread(const std::wstring& key, const ReloadControl& ctrl, bool autoMove)
 {
+	pcrweb::Log(L"[pcr-next] changeThread key=%.12s autoMove=%d", key.c_str(), (int)autoMove); //[pcr-diag]
 	boost::recursive_mutex::scoped_lock lock(mutex_.change);
 
 	if (!bbs_.change(key, autoMove)) { return; }

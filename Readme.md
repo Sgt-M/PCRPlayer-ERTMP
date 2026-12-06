@@ -72,6 +72,7 @@ Visual Studio Community 2026 / Visual C++ 2015 で開発しています ※ほ�
 
 | バージョン | 概要 |
 |---|---|
+| [v0.3.12](https://github.com/Sgt-M/PCRPlayer-ERTMP/releases/tag/v0.3.12) | 内蔵BBS: 次スレ自動移動の継続表示が失敗することがある不具合の修正（セパレータ描画がスレッド再入待ちで弾かれたとき、全面再読み込みの代わりに一時的に待機して再開）。停止済みのスレを開いたときも次スレへ移動する設定項目（既定ON）を追加 |
 | [v0.3.11](https://github.com/Sgt-M/PCRPlayer-ERTMP/releases/tag/v0.3.11) | 書き込み欄で Shift+Enter がたまに改行になってしまう不具合の修正（キー処理の待機中にショートカット判定が素通りされる経路の解消） |
 | [v0.3.10](https://github.com/Sgt-M/PCRPlayer-ERTMP/releases/tag/v0.3.10) | 書き込み欄の Shift+Enter 修飾キー判定を強化（改行化の不具合は v0.3.11 で完全解消） |
 | [v0.3.9](https://github.com/Sgt-M/PCRPlayer-ERTMP/releases/tag/v0.3.9) | 内蔵BBSで新着レスが飛ぶ（表示に反映されない）不具合の修正。板を問わず高速なスレで発生 |

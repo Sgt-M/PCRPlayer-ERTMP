@@ -209,6 +209,7 @@ void put(XmlParser& root, const DetailConfig& detail)
 	p.put(L"thread", detail.board.thread);
 	p.put(L"board", detail.board.board);
 	p.put(L"move", detail.board.move);
+	p.put(L"movestop", detail.board.movestop);
 	p.put(L"res", detail.board.res);
 	p.put(L"delay", detail.board.delay);
 	p.put(L"position", detail.board.position);

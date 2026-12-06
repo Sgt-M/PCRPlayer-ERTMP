@@ -17,6 +17,7 @@
 #define DEFAULT_BBS_HISTORY		30
 #define DEFAULT_BBS_RES			10
 #define DEFAULT_BBS_WRITE		true
+#define DEFAULT_BBS_MOVESTOP true
 
 namespace bbs {
 
@@ -42,6 +43,7 @@ struct BoardControl {
 		, thread(true)
 		, board(true)
 		, move(true)
+		, movestop(DEFAULT_BBS_MOVESTOP)
 		, browser(DEFAULT_BBS_BROWSER)
 		, latest(DEFAULT_BBS_LATEST)
 		, range(DEFAULT_BBS_RANGE)
@@ -84,6 +86,8 @@ struct BoardControl {
 	bool thread; // スレッド移動/新規スレッド終了時
 	bool board; // スレッド移動/新規掲示板
 	bool move; // スレッド移動/スレッド終了時
+	bool movestop; //[pcr-next] also roll over when CONNECTING to an already-stopped thread
+
 	bool browser; // ブラウザモード
 	bool latest; // 新規読み込み時のレスに新着フラグを立てる
 	int range; // 参照レス範囲
